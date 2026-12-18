@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=69.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentic-sql"
+version = "0.1.0"
+description = "Agentic Text-to-SQL and Data Analysis Platform with 80-table warehouse, Schema RAG, Semantic Layer, sqlglot guardrails, 3-retry self-correction, model tiering, and Redis caching."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "duckdb>=1.1.0",
+    "sqlglot>=25.0.0",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "pydantic>=2.8.0",
+    "pydantic-settings>=2.4.0",
+    "litellm>=1.50.0",
+    "redis>=5.0.0",
+    "fakeredis>=2.24.0",
+    "numpy>=1.26.0",
+    "pyyaml>=6.0.2",
+    "typer>=0.12.0",
+    "rich>=13.8.0",
+    "sse-starlette>=2.1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "httpx>=0.27.0",
+    "ruff>=0.6.0",
+]
+
+[project.scripts]
+agentic-sql = "agentic_sql.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+data/*.duckdb
+data/*.duckdb.wal
+frontend/node_modules/
+frontend/dist/
+.env
