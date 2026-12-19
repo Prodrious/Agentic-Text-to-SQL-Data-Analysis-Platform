@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     redis_url: str = Field(default="redis://localhost:6379/0")
     cache_ttl_seconds: int = Field(default=3600)
     schema_version: str = Field(default="v1.0.0-80tables")
+    trace_history_path: Path = Field(default=Path("data/query_traces.jsonl"))
+    trace_history_max_entries: int = Field(default=500, ge=10)
 
     # Execution, Retry & Guardrail Limits
     max_query_rows: int = Field(default=1000)

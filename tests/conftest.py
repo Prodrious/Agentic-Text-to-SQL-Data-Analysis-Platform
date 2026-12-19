@@ -26,6 +26,7 @@ def test_settings(seeded_db_path: Path, tmp_path: Path) -> Settings:
         llm_provider="mock",
         embedding_provider="hash",
         embedding_cache_path=tmp_path / "schema_embeddings.npz",
+        trace_history_path=tmp_path / "query_traces.jsonl",
         duckdb_path=seeded_db_path,
         redis_url="",
         max_query_rows=1000,

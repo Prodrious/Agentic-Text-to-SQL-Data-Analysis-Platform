@@ -29,6 +29,8 @@ class ChartSpec(BaseModel):
 class QueryResponse(BaseModel):
     """Complete NL-to-SQL execution payload."""
 
+    trace_id: str | None = None
+    timestamp: str | None = None
     question: str
     status: Literal["success", "blocked", "error"]
     intent: str | None = None
@@ -52,6 +54,41 @@ class QueryResponse(BaseModel):
     llm_cost_usd: float = 0.0
     error_message: str | None = None
     steps: list[PipelineStep] = Field(default_factory=list)
+
+
+class TraceRecord(BaseModel):
+    """Persisted execution trace for a single query across API, SSE, or CLI."""
+
+    trace_id: str
+    timestamp: str
+    source: Literal["api", "sse", "cli", "pipeline"] = "pipeline"
+    question: str
+    status: Literal["success", "blocked", "error"]
+    intent: str | None = None
+    sql: str | None = None
+    row_count: int = 0
+    insight: str = ""
+    selected_tables: list[str] = Field(default_factory=list)
+    matched_metrics: list[str] = Field(default_factory=list)
+    masked_pii_columns: dict[str, str] = Field(default_factory=dict)
+    cache_hit: bool = False
+    cache_type: Literal["none", "exact", "semantic"] = "none"
+    cache_similarity: float | None = None
+    cache_backend: str = "fakeredis"
+    model_tier: str | None = None
+    model_used: str | None = None
+    retries_used: int = 0
+    total_latency_ms: float = 0.0
+    llm_cost_usd: float = 0.0
+    error_message: str | None = None
+    steps: list[PipelineStep] = Field(default_factory=list)
+
+
+class TraceListResponse(BaseModel):
+    """Paginated/filtered list of persisted query traces."""
+
+    total: int
+    traces: list[TraceRecord]
 
 
 class TelemetrySummary(BaseModel):

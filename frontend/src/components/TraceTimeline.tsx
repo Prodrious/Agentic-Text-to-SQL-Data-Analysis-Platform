@@ -5,38 +5,67 @@ interface Props {
   loading: boolean;
 }
 
-const STATUS_COLORS: Record<PipelineStep["status"], string> = {
-  ok: "#34d399",
-  cached: "#a78bfa",
-  warn: "#fbbf24",
-  error: "#f87171",
-  blocked: "#f87171",
+const STATUS_BADGE: Record<PipelineStep["status"], string> = {
+  ok: "badge ok",
+  cached: "badge cached",
+  warn: "badge warn",
+  error: "badge blocked",
+  blocked: "badge blocked",
 };
 
+function formatStageName(stage: string): string {
+  return stage.replace(/_/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
 export function TraceTimeline({ steps, loading }: Props) {
+  const totalStepMs = steps.reduce((acc, s) => acc + s.duration_ms, 0);
+
   return (
     <div className="card">
-      <h2 className="card-title">
-        <span>Multi-Agent Execution Trace</span>
-        {loading && <span style={{ color: "#60a5fa" }}>Streaming...</span>}
-      </h2>
+      <div className="card-header">
+        <h3 className="card-title">Agent execution trace</h3>
+        {loading ? (
+          <span className="badge cached">Streaming</span>
+        ) : steps.length > 0 ? (
+          <span className="mono" style={{ fontSize: 12, color: "var(--muted)" }}>
+            {totalStepMs.toFixed(1)} ms
+          </span>
+        ) : null}
+      </div>
+
       {steps.length === 0 ? (
-        <div style={{ color: "#93a1c8", fontSize: 13 }}>
-          Submit a question to watch the Router, Schema RAG, Tiered SQL Generator, sqlglot Guard, DuckDB Executor, and PII Masker in real time.
-        </div>
+        <div className="trace-detail">Run a query to inspect step-by-step agent execution timings.</div>
       ) : (
-        <div className="trace-list">
-          {steps.map((step, idx) => (
-            <div key={idx} className="trace-item">
-              <div className="trace-head">
-                <span style={{ color: STATUS_COLORS[step.status] }}>
-                  {idx + 1}. {step.stage} [{step.status}]
-                </span>
-                <span style={{ color: "#93a1c8", fontWeight: 400 }}>{step.duration_ms.toFixed(1)} ms</span>
+        <div>
+          {steps.map((step, idx) => {
+            const tables = Array.isArray(step.metadata?.tables) ? (step.metadata.tables as string[]) : null;
+            return (
+              <div key={idx} className="trace-item">
+                <div className="trace-head">
+                  <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span>{formatStageName(step.stage)}</span>
+                    <span className={STATUS_BADGE[step.status]}>{step.status}</span>
+                  </span>
+                  <span className="mono" style={{ color: "var(--muted)", fontWeight: 500, fontSize: 11.5 }}>
+                    {step.duration_ms.toFixed(1)} ms
+                  </span>
+                </div>
+                <div className="trace-detail">{step.detail}</div>
+                {tables && tables.length > 0 && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 6 }}>
+                    {tables.slice(0, 6).map((tbl) => (
+                      <span key={tbl} className="badge mono" style={{ fontSize: 10.5 }}>
+                        {tbl}
+                      </span>
+                    ))}
+                    {tables.length > 6 && (
+                      <span style={{ fontSize: 11, color: "var(--muted)" }}>+{tables.length - 6} more</span>
+                    )}
+                  </div>
+                )}
               </div>
-              <div className="trace-detail">{step.detail}</div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

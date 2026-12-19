@@ -51,7 +51,7 @@ def ask(
 ) -> None:
     """Run an NL-to-SQL query through the multi-agent pipeline."""
     pipeline = AgenticSqlPipeline()
-    res = pipeline.run(question, use_cache=not no_cache)
+    res = pipeline.run(question, use_cache=not no_cache, source="cli")
 
     if res.status != "success":
         console.print(Panel(f"[red]{res.status.upper()}[/red]: {res.error_message}", title="Guardrail / Error"))

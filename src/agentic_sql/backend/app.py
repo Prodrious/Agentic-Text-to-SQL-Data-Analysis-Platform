@@ -7,13 +7,19 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from agentic_sql.agents.models import PipelineStep, QueryResponse, TelemetrySummary
+from agentic_sql.agents.models import (
+    PipelineStep,
+    QueryResponse,
+    TelemetrySummary,
+    TraceListResponse,
+    TraceRecord,
+)
 from agentic_sql.agents.pipeline import AgenticSqlPipeline
 from agentic_sql.config import Settings, get_settings
 from agentic_sql.semantic.layer import SemanticLayer
@@ -63,7 +69,7 @@ def create_app(
 
     @application.post("/api/query", response_model=QueryResponse)
     def run_query(req: QueryRequest) -> QueryResponse:
-        return pipe.run(req.question, use_cache=req.use_cache)
+        return pipe.run(req.question, use_cache=req.use_cache, source="api")
 
     @application.post("/api/query/stream")
     async def stream_query(req: QueryRequest) -> EventSourceResponse:
@@ -78,7 +84,7 @@ def create_app(
 
         def _worker() -> None:
             try:
-                res = pipe.run(req.question, use_cache=req.use_cache, on_step=_on_step)
+                res = pipe.run(req.question, use_cache=req.use_cache, source="sse", on_step=_on_step)
                 loop.call_soon_threadsafe(
                     queue.put_nowait,
                     {"event": "result", "data": res.model_dump_json()},
@@ -150,6 +156,33 @@ def create_app(
     @application.get("/api/telemetry", response_model=TelemetrySummary)
     def get_telemetry() -> TelemetrySummary:
         return pipe.get_telemetry()
+
+    @application.get("/api/traces", response_model=TraceListResponse)
+    def list_traces(
+        limit: int = 100,
+        offset: int = 0,
+        status: str | None = None,
+        q: str | None = None,
+    ) -> TraceListResponse:
+        traces, total = pipe.trace_store.list_traces(
+            limit=limit,
+            offset=offset,
+            status=status,
+            search=q,
+        )
+        return TraceListResponse(total=total, traces=traces)
+
+    @application.get("/api/traces/{trace_id}", response_model=TraceRecord)
+    def get_trace(trace_id: str) -> TraceRecord:
+        trace = pipe.trace_store.get_trace(trace_id)
+        if trace is None:
+            raise HTTPException(status_code=404, detail=f"Trace '{trace_id}' not found")
+        return trace
+
+    @application.delete("/api/traces")
+    def clear_traces() -> dict[str, int]:
+        cleared = pipe.trace_store.clear()
+        return {"cleared": cleared}
 
     dist_dir = Path("frontend/dist")
     if dist_dir.exists() and dist_dir.is_dir():

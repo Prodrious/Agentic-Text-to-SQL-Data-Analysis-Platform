@@ -41,3 +41,26 @@ def test_api_endpoints_and_sse_stream(test_settings: Settings, pipeline: Agentic
     telemetry = client.get("/api/telemetry")
     assert telemetry.status_code == 200
     assert telemetry.json()["total_queries"] >= 3
+
+    traces_resp = client.get("/api/traces")
+    assert traces_resp.status_code == 200
+    traces_data = traces_resp.json()
+    assert traces_data["total"] >= 3
+    assert len(traces_data["traces"]) >= 3
+    latest = traces_data["traces"][0]
+    assert latest["source"] == "sse"
+    assert len(latest["steps"]) >= 3
+
+    single_trace = client.get(f"/api/traces/{latest['trace_id']}")
+    assert single_trace.status_code == 200
+    assert single_trace.json()["question"] == latest["question"]
+
+    blocked_traces = client.get("/api/traces", params={"status": "blocked"})
+    assert blocked_traces.status_code == 200
+    assert blocked_traces.json()["total"] >= 1
+    assert all(t["status"] == "blocked" for t in blocked_traces.json()["traces"])
+
+    cleared = client.delete("/api/traces")
+    assert cleared.status_code == 200
+    assert cleared.json()["cleared"] >= 3
+    assert client.get("/api/traces").json()["total"] == 0

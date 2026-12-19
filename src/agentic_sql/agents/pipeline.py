@@ -16,6 +16,7 @@ from agentic_sql.agents.diagnostics import (
 )
 from agentic_sql.agents.models import PipelineStep, QueryResponse, TelemetrySummary
 from agentic_sql.agents.router import IntentRouterAgent
+from agentic_sql.agents.trace_store import TraceSource, TraceStore
 from agentic_sql.cache.redis_cache import QueryCache
 from agentic_sql.config import Settings, get_settings
 from agentic_sql.llm.client import LLMClient
@@ -55,6 +56,7 @@ class AgenticSqlPipeline:
         cache: QueryCache | None = None,
         executor: WarehouseExecutor | None = None,
         schema_retriever: SchemaRetriever | None = None,
+        trace_store: TraceStore | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.tier_router = ModelTierRouter(self.settings)
@@ -83,13 +85,22 @@ class AgenticSqlPipeline:
         self.pii_masker = PiiMasker()
         self.intent_router = IntentRouterAgent()
         self.analyst = AnalystAgent(self.llm_client)
+        self.trace_store = trace_store or TraceStore(
+            self.settings.trace_history_path,
+            max_entries=self.settings.trace_history_max_entries,
+        )
         self.telemetry = _TelemetryStore()
+
+    def _record_and_return(self, response: QueryResponse, source: TraceSource) -> QueryResponse:
+        self.trace_store.record(response, source=source)
+        return response
 
     def run(
         self,
         question: str,
         *,
         use_cache: bool = True,
+        source: TraceSource = "pipeline",
         on_step: Callable[[PipelineStep], None] | None = None,
     ) -> QueryResponse:
         t0 = time.perf_counter()
@@ -118,13 +129,16 @@ class AgenticSqlPipeline:
             total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             self.telemetry.latencies_ms.append(total_ms)
             self.telemetry.costs_usd.append(0.0)
-            return QueryResponse(
-                question=question,
-                status="blocked",
-                error_message=guard_res.reason,
-                cache_backend=self.cache.backend_name,
-                total_latency_ms=total_ms,
-                steps=steps,
+            return self._record_and_return(
+                QueryResponse(
+                    question=question,
+                    status="blocked",
+                    error_message=guard_res.reason,
+                    cache_backend=self.cache.backend_name,
+                    total_latency_ms=total_ms,
+                    steps=steps,
+                ),
+                source,
             )
         _emit("prompt_guard", "ok", "Passed adversarial & injection checks", g_ms)
 
@@ -159,6 +173,8 @@ class AgenticSqlPipeline:
                 self.telemetry.latencies_ms.append(total_ms)
                 self.telemetry.costs_usd.append(0.0)
                 cached_resp = QueryResponse(**lookup_res.payload)
+                cached_resp.trace_id = None
+                cached_resp.timestamp = None
                 cached_resp.cache_hit = True
                 cached_resp.cache_type = lookup_res.cache_type
                 cached_resp.cache_similarity = lookup_res.similarity
@@ -166,7 +182,7 @@ class AgenticSqlPipeline:
                 cached_resp.llm_cost_usd = 0.0
                 cached_resp.total_latency_ms = total_ms
                 cached_resp.steps = steps
-                return cached_resp
+                return self._record_and_return(cached_resp, source)
             _emit("cache_lookup", "ok", f"Cache miss ({self.cache.backend_name})", c_ms)
 
         # 3. Intent Router
@@ -277,21 +293,24 @@ class AgenticSqlPipeline:
                     total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
                     self.telemetry.latencies_ms.append(total_ms)
                     self.telemetry.costs_usd.append(round(total_llm_cost, 6))
-                    return QueryResponse(
-                        question=question,
-                        status="blocked",
-                        intent=intent_res.intent,
-                        sql=last_sql,
-                        error_message=str(exc),
-                        selected_tables=selected_table_names,
-                        matched_metrics=matched_metric_names,
-                        cache_backend=self.cache.backend_name,
-                        model_tier=final_tier,
-                        model_used=final_model,
-                        retries_used=attempt - 1,
-                        total_latency_ms=total_ms,
-                        llm_cost_usd=round(total_llm_cost, 6),
-                        steps=steps,
+                    return self._record_and_return(
+                        QueryResponse(
+                            question=question,
+                            status="blocked",
+                            intent=intent_res.intent,
+                            sql=last_sql,
+                            error_message=str(exc),
+                            selected_tables=selected_table_names,
+                            matched_metrics=matched_metric_names,
+                            cache_backend=self.cache.backend_name,
+                            model_tier=final_tier,
+                            model_used=final_model,
+                            retries_used=attempt - 1,
+                            total_latency_ms=total_ms,
+                            llm_cost_usd=round(total_llm_cost, 6),
+                            steps=steps,
+                        ),
+                        source,
                     )
                 retries_used = attempt
                 continue
@@ -341,21 +360,24 @@ class AgenticSqlPipeline:
             total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             self.telemetry.latencies_ms.append(total_ms)
             self.telemetry.costs_usd.append(round(total_llm_cost, 6))
-            return QueryResponse(
-                question=question,
-                status="error",
-                intent=intent_res.intent,
-                sql=last_sql,
-                selected_tables=selected_table_names,
-                matched_metrics=matched_metric_names,
-                cache_backend=self.cache.backend_name,
-                model_tier=final_tier,
-                model_used=final_model,
-                retries_used=min(retries_used, self.settings.max_retries),
-                total_latency_ms=total_ms,
-                llm_cost_usd=round(total_llm_cost, 6),
-                error_message=last_error or "Query failed after max self-correction retries.",
-                steps=steps,
+            return self._record_and_return(
+                QueryResponse(
+                    question=question,
+                    status="error",
+                    intent=intent_res.intent,
+                    sql=last_sql,
+                    selected_tables=selected_table_names,
+                    matched_metrics=matched_metric_names,
+                    cache_backend=self.cache.backend_name,
+                    model_tier=final_tier,
+                    model_used=final_model,
+                    retries_used=min(retries_used, self.settings.max_retries),
+                    total_latency_ms=total_ms,
+                    llm_cost_usd=round(total_llm_cost, 6),
+                    error_message=last_error or "Query failed after max self-correction retries.",
+                    steps=steps,
+                ),
+                source,
             )
 
         # 6. Runtime PII Masking
@@ -427,7 +449,7 @@ class AgenticSqlPipeline:
         self.telemetry.latencies_ms.append(total_ms)
         self.telemetry.costs_usd.append(total_llm_cost)
 
-        return response
+        return self._record_and_return(response, source)
 
     def get_telemetry(self) -> TelemetrySummary:
         t = self.telemetry
