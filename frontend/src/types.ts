@@ -74,12 +74,6 @@ export interface HealthInfo {
   cache_backend: string;
 }
 
-export interface HistoryEntry {
-  id: string;
-  timestamp: string;
-  response: QueryResponse;
-}
-
 export interface TraceRecord {
   trace_id: string;
   timestamp: string;
@@ -134,17 +128,7 @@ export interface DomainGroup {
   tables: TableInfo[];
 }
 
-export interface SemanticMetricInfo {
-  name: string;
-  display_name: string;
-  description: string;
-  sql_expression: string;
-  tables: string[];
-  unit: string;
-}
-
 export interface SchemaResponse {
   total_tables: number;
   domains: DomainGroup[];
-  semantic_metrics: SemanticMetricInfo[];
 }

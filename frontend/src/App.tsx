@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { clearTraces, fetchHealth, fetchSchema, fetchTelemetry, fetchTraces, streamQuery } from "./api";
+import { clearTraces, fetchHealth, fetchSchema, fetchTelemetry, fetchTraces, runQuery } from "./api";
 import { ChartRenderer } from "./components/ChartRenderer";
 import { SchemaExplorer } from "./components/SchemaExplorer";
 import { Sidebar, type NavTab } from "./components/Sidebar";
@@ -7,7 +7,6 @@ import { TelemetryBar } from "./components/TelemetryBar";
 import { TracingHistory } from "./components/TracingHistory";
 import type {
   HealthInfo,
-  PipelineStep,
   QueryResponse,
   SchemaResponse,
   TelemetrySummary,
@@ -92,7 +91,7 @@ export function App() {
     setTableFilter("");
     setSortCol(null);
     try {
-      const res = await streamQuery(q, useCache, (_step: PipelineStep) => {});
+      const res = await runQuery(q, useCache);
       setResult(res);
       refreshTelemetry();
       refreshTraces();
@@ -102,6 +101,18 @@ export function App() {
       setLoading(false);
     }
   };
+
+  const numericColumns = useMemo(() => {
+    const set = new Set<string>();
+    if (!result?.rows?.length) return set;
+    for (const col of result.columns) {
+      const sample = result.rows.find((r) => r[col] !== null && r[col] !== undefined)?.[col];
+      if (typeof sample === "number") {
+        set.add(col);
+      }
+    }
+    return set;
+  }, [result]);
 
   const displayRows = useMemo(() => {
     if (!result?.rows) return [];
@@ -150,7 +161,7 @@ export function App() {
 
   const engineChipLabel = health
     ? `${health.llm_provider.toUpperCase()} (${health.embedding_backend ?? "rag"})`
-    : "GROQ (fastembed)";
+    : "Connecting...";
 
   return (
     <div className={`app-layout ${darkTheme ? "theme-dark" : ""}`}>
@@ -164,7 +175,6 @@ export function App() {
         }}
         historyCount={traceTotal}
         tableCount={schema?.total_tables ?? health?.table_count ?? 80}
-        metricCount={schema?.semantic_metrics.length ?? 14}
       />
 
       <main className="main-area">
@@ -330,20 +340,29 @@ export function App() {
                     <table className="data-table">
                       <thead>
                         <tr>
-                          {result.columns.map((col) => (
-                            <th
-                              key={col}
-                              onClick={() => {
-                                if (sortCol === col) setSortAsc(!sortAsc);
-                                else {
-                                  setSortCol(col);
-                                  setSortAsc(true);
-                                }
-                              }}
-                            >
-                              {col} {sortCol === col ? (sortAsc ? "↑" : "↓") : ""}
-                            </th>
-                          ))}
+                          {result.columns.map((col) => {
+                            const isNumCol = numericColumns.has(col);
+                            return (
+                              <th
+                                key={col}
+                                className={isNumCol ? "num" : undefined}
+                                onClick={() => {
+                                  if (sortCol === col) setSortAsc(!sortAsc);
+                                  else {
+                                    setSortCol(col);
+                                    setSortAsc(true);
+                                  }
+                                }}
+                              >
+                                <span className="th-inner">
+                                  <span>{col}</span>
+                                  {sortCol === col && (
+                                    <span className="sort-indicator">{sortAsc ? "↑" : "↓"}</span>
+                                  )}
+                                </span>
+                              </th>
+                            );
+                          })}
                         </tr>
                       </thead>
                       <tbody>
@@ -351,11 +370,12 @@ export function App() {
                           <tr key={rIdx}>
                             {result.columns.map((col) => {
                               const val = row[col];
-                              const isNum = typeof val === "number";
+                              const isNumCol = numericColumns.has(col) || typeof val === "number";
                               const isPii = col in result.masked_pii_columns || isPiiMaskedText(val);
+                              const displayVal = val === null || val === undefined || val === "" ? "—" : String(val);
                               return (
-                                <td key={col} className={isNum ? "num" : undefined}>
-                                  {isPii ? <span className="pii-cell">{String(val ?? "")}</span> : String(val ?? "")}
+                                <td key={col} className={isNumCol ? "num" : undefined} title={displayVal}>
+                                  {isPii ? <span className="pii-cell">{displayVal}</span> : displayVal}
                                 </td>
                               );
                             })}
@@ -404,10 +424,9 @@ export function App() {
           />
         )}
 
-        {(activeTab === "schema" || activeTab === "metrics") && (
+        {activeTab === "schema" && (
           <SchemaExplorer
             schema={schema}
-            mode={activeTab}
             onAskQuestion={(q) => void runPrompt(q)}
           />
         )}

@@ -3,11 +3,10 @@ import type { SchemaResponse } from "../types";
 
 interface Props {
   schema: SchemaResponse | null;
-  mode: "schema" | "metrics";
   onAskQuestion: (question: string) => void;
 }
 
-export function SchemaExplorer({ schema, mode, onAskQuestion }: Props) {
+export function SchemaExplorer({ schema, onAskQuestion }: Props) {
   const [filter, setFilter] = useState("");
   const [selectedDomain, setSelectedDomain] = useState<string>("ALL");
   const [piiOnly, setPiiOnly] = useState(false);
@@ -23,59 +22,6 @@ export function SchemaExplorer({ schema, mode, onAskQuestion }: Props) {
   }
 
   const q = filter.toLowerCase();
-
-  if (mode === "metrics") {
-    const metrics = schema.semantic_metrics.filter(
-      (m) =>
-        !q ||
-        m.display_name.toLowerCase().includes(q) ||
-        m.description.toLowerCase().includes(q) ||
-        m.tables.some((t) => t.toLowerCase().includes(q)),
-    );
-
-    return (
-      <div className="card">
-        <div className="card-header">
-          <h2 className="card-title">Semantic layer ({metrics.length} metrics)</h2>
-          <input
-            className="workbench-input"
-            style={{ maxWidth: 320, padding: "8px 14px", fontSize: 13 }}
-            placeholder="Filter metrics"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          />
-        </div>
-        <div className="cards-grid-3">
-          {metrics.map((m) => (
-            <div key={m.name} className="trace-item" style={{ marginBottom: 0, padding: 14 }}>
-              <div className="trace-head" style={{ marginBottom: 6 }}>
-                <span>{m.display_name}</span>
-                <span className="badge cached">{m.unit}</span>
-              </div>
-              <div className="trace-detail" style={{ marginBottom: 8 }}>
-                {m.description}
-              </div>
-              <code style={{ fontSize: 11, color: "var(--green-text)", display: "block", marginBottom: 10 }}>
-                {m.sql_expression}
-              </code>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                <span className="mono" style={{ fontSize: 10.5, color: "var(--muted)" }}>
-                  {m.tables.join(", ")}
-                </span>
-                <button
-                  type="button"
-                  className="soft-btn active"
-                  onClick={() => onAskQuestion(`What is our ${m.display_name}?`)}
-                >
-                  Run metric
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div>

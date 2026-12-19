@@ -1,11 +1,10 @@
-export type NavTab = "workspace" | "history" | "schema" | "metrics";
+export type NavTab = "workspace" | "history" | "schema";
 
 interface Props {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   historyCount: number;
   tableCount: number;
-  metricCount: number;
 }
 
 export function Sidebar({
@@ -13,13 +12,11 @@ export function Sidebar({
   onSelectTab,
   historyCount,
   tableCount,
-  metricCount,
 }: Props) {
   const navItems: { id: NavTab; label: string; count?: number }[] = [
     { id: "workspace", label: "Workspace" },
     { id: "history", label: "Trace history", count: historyCount },
     { id: "schema", label: "Schema catalog", count: tableCount },
-    { id: "metrics", label: "Semantic layer", count: metricCount },
   ];
 
   return (

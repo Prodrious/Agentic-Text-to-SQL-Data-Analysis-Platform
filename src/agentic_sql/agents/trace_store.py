@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -53,7 +53,7 @@ class TraceStore:
     def record(self, response: QueryResponse, *, source: TraceSource = "pipeline") -> TraceRecord:
         """Assign trace_id/timestamp if needed and persist a TraceRecord."""
         trace_id = response.trace_id or uuid4().hex[:12]
-        timestamp = response.timestamp or datetime.now(timezone.utc).isoformat()
+        timestamp = response.timestamp or datetime.now(UTC).isoformat()
         response.trace_id = trace_id
         response.timestamp = timestamp
 

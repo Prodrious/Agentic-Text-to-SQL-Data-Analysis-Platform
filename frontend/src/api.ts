@@ -1,6 +1,5 @@
 import type {
   HealthInfo,
-  PipelineStep,
   QueryResponse,
   SchemaResponse,
   TelemetrySummary,
@@ -48,56 +47,14 @@ export async function clearTraces(): Promise<{ cleared: number }> {
   return res.json();
 }
 
-export async function streamQuery(
-  question: string,
-  useCache: boolean,
-  onStep: (step: PipelineStep) => void,
-): Promise<QueryResponse> {
-  const res = await fetch(`${API_BASE}/api/query/stream`, {
+export async function runQuery(question: string, useCache: boolean): Promise<QueryResponse> {
+  const res = await fetch(`${API_BASE}/api/query`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ question, use_cache: useCache }),
   });
-
-  if (!res.ok || !res.body) {
+  if (!res.ok) {
     throw new Error(`Query request failed: ${res.status}`);
   }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let finalResult: QueryResponse | null = null;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-
-    const events = buffer.split(/\r?\n\r?\n/);
-    buffer = events.pop() ?? "";
-
-    for (const chunk of events) {
-      let eventType = "message";
-      const dataLines: string[] = [];
-      for (const line of chunk.split(/\r?\n/)) {
-        if (line.startsWith("event:")) {
-          eventType = line.slice(6).trim();
-        } else if (line.startsWith("data:")) {
-          dataLines.push(line.slice(5).trim());
-        }
-      }
-      if (!dataLines.length) continue;
-      const payload = dataLines.join("\n");
-      if (eventType === "step") {
-        onStep(JSON.parse(payload) as PipelineStep);
-      } else if (eventType === "result") {
-        finalResult = JSON.parse(payload) as QueryResponse;
-      }
-    }
-  }
-
-  if (!finalResult) {
-    throw new Error("Stream ended without final query result.");
-  }
-  return finalResult;
+  return res.json();
 }

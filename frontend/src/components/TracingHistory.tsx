@@ -77,14 +77,7 @@ export function TracingHistory({
     <div>
       <div className="card">
         <div className="traces-toolbar">
-          <div>
-            <h2 className="card-title" style={{ marginBottom: 4 }}>
-              Trace history ({total})
-            </h2>
-            <div className="trace-detail">
-              Execution trace for every query run via Workspace, REST API, or CLI.
-            </div>
-          </div>
+          <h2 className="card-title">Trace history ({total})</h2>
 
           <div className="traces-controls">
             <input
@@ -139,12 +132,6 @@ export function TracingHistory({
             </div>
             <div className="trace-list" style={{ maxHeight: 640, overflowY: "auto" }}>
               {filtered.map((trace) => {
-                const statusColor =
-                  trace.status === "success"
-                    ? "var(--green-text)"
-                    : trace.status === "blocked"
-                      ? "var(--rose-text)"
-                      : "var(--warn-text)";
                 const isSelected = activeTrace?.trace_id === trace.trace_id;
                 return (
                   <button
@@ -153,23 +140,8 @@ export function TracingHistory({
                     className={`history-item ${isSelected ? "active" : ""}`}
                     onClick={() => setSelectedTraceId(trace.trace_id)}
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 6, marginBottom: 4 }}>
-                      <span style={{ color: statusColor, fontSize: 11.5, fontWeight: 600 }}>
-                        {trace.status.charAt(0).toUpperCase() + trace.status.slice(1)}
-                        {trace.cache_hit ? " · Cached result" : ""}
-                      </span>
-                      <span className="mono" style={{ fontSize: 11, color: "var(--muted)" }}>
-                        {formatTimestamp(trace.timestamp)}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6, lineHeight: 1.4, color: "var(--text)" }}>
+                    <div style={{ fontSize: 13, fontWeight: 500, lineHeight: 1.45, color: "var(--text)" }}>
                       {trace.question}
-                    </div>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11.5 }}>
-                      <span style={{ color: "var(--muted)" }}>{trace.row_count} rows</span>
-                      <span className="mono" style={{ color: "var(--muted)" }}>
-                        {trace.total_latency_ms.toFixed(1)} ms / ${trace.llm_cost_usd.toFixed(5)}
-                      </span>
                     </div>
                   </button>
                 );
@@ -211,12 +183,6 @@ export function TracingHistory({
                   </div>
                 )}
 
-                {activeTrace.insight && (
-                  <div className="insight-box" style={{ marginBottom: 12 }}>
-                    {activeTrace.insight}
-                  </div>
-                )}
-
                 {activeTrace.selected_tables.length > 0 && (
                   <div style={{ fontSize: 12.5, color: "var(--text-secondary)", lineHeight: 1.5 }}>
                     <span style={{ color: "var(--muted)", fontWeight: 500 }}>Linked tables: </span>
@@ -233,12 +199,9 @@ export function TracingHistory({
                   {activeTrace.steps.map((step, idx) => {
                     const color = STATUS_COLORS[step.status];
                     const widthPct = Math.max(4, Math.round((step.duration_ms / maxStepMs) * 100));
-                    const metaEntries = Object.entries(step.metadata ?? {}).filter(
-                      ([, v]) => v !== null && v !== undefined && !(Array.isArray(v) && v.length === 0),
-                    );
                     return (
                       <div key={idx} className="trace-item" style={{ borderLeft: `3px solid ${color}` }}>
-                        <div className="trace-head">
+                        <div className="trace-head" style={{ marginBottom: 6 }}>
                           <span style={{ color }}>
                             {idx + 1}. {formatStage(step.stage)}
                           </span>
@@ -246,21 +209,9 @@ export function TracingHistory({
                             {step.duration_ms.toFixed(2)} ms
                           </span>
                         </div>
-                        <div className="trace-detail" style={{ marginBottom: 6 }}>
-                          {step.detail}
-                        </div>
                         <div className="trace-bar-track">
                           <div className="trace-bar-fill" style={{ width: `${widthPct}%`, background: color }} />
                         </div>
-                        {metaEntries.length > 0 && (
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 8 }}>
-                            {metaEntries.map(([k, v]) => (
-                              <span key={k} className="badge mono" style={{ fontSize: 11 }}>
-                                {k}: {Array.isArray(v) ? v.join(", ") : String(v)}
-                              </span>
-                            ))}
-                          </div>
-                        )}
                       </div>
                     );
                   })}
