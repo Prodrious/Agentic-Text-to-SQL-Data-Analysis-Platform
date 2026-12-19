@@ -30,13 +30,6 @@ function formatTimestamp(iso: string): string {
   return d.toLocaleString();
 }
 
-function formatSource(source: TraceRecord["source"]): string {
-  if (source === "sse") return "Workspace";
-  if (source === "api") return "REST API";
-  if (source === "cli") return "CLI";
-  return "Pipeline";
-}
-
 export function TracingHistory({
   traces,
   total,
@@ -161,8 +154,9 @@ export function TracingHistory({
                     onClick={() => setSelectedTraceId(trace.trace_id)}
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 6, marginBottom: 4 }}>
-                      <span className="mono" style={{ fontSize: 11, color: "var(--muted)" }}>
-                        #{trace.trace_id} ({formatSource(trace.source)})
+                      <span style={{ color: statusColor, fontSize: 11.5, fontWeight: 600 }}>
+                        {trace.status.charAt(0).toUpperCase() + trace.status.slice(1)}
+                        {trace.cache_hit ? " · Cached result" : ""}
                       </span>
                       <span className="mono" style={{ fontSize: 11, color: "var(--muted)" }}>
                         {formatTimestamp(trace.timestamp)}
@@ -172,11 +166,7 @@ export function TracingHistory({
                       {trace.question}
                     </div>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11.5 }}>
-                      <span style={{ color: statusColor, fontWeight: 600 }}>
-                        {trace.status.charAt(0).toUpperCase() + trace.status.slice(1)}
-                        {trace.cache_hit ? ` (${trace.cache_type} cache)` : ""}
-                        {trace.retries_used > 0 ? ` (${trace.retries_used} retry)` : ""}
-                      </span>
+                      <span style={{ color: "var(--muted)" }}>{trace.row_count} rows</span>
                       <span className="mono" style={{ color: "var(--muted)" }}>
                         {trace.total_latency_ms.toFixed(1)} ms / ${trace.llm_cost_usd.toFixed(5)}
                       </span>
@@ -190,51 +180,28 @@ export function TracingHistory({
           {activeTrace && (
             <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
               <div className="card" style={{ marginBottom: 0 }}>
-                <div className="card-header">
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <h3 className="card-title">Trace #{activeTrace.trace_id}</h3>
-                    <span className={`badge ${activeTrace.status === "success" ? "ok" : activeTrace.status === "blocked" ? "blocked" : "warn"}`}>
-                      {activeTrace.status.charAt(0).toUpperCase() + activeTrace.status.slice(1)}
-                    </span>
-                    <span className="badge">{formatSource(activeTrace.source)}</span>
-                  </div>
+                <div className="card-header" style={{ alignItems: "flex-start" }}>
+                  <h3 style={{ margin: 0, fontSize: 15, fontWeight: 600, color: "var(--text)", lineHeight: 1.4, flex: 1 }}>
+                    {activeTrace.question}
+                  </h3>
                   <button
                     type="button"
                     className="run-btn"
-                    style={{ padding: "8px 16px", fontSize: 12.5 }}
+                    style={{ padding: "8px 16px", fontSize: 12.5, flexShrink: 0 }}
                     onClick={() => onRerunQuery(activeTrace.question)}
                   >
                     Re-run query
                   </button>
                 </div>
 
-                <div style={{ fontSize: 14.5, fontWeight: 600, color: "var(--text)", marginBottom: 10 }}>
-                  {activeTrace.question}
-                </div>
-
                 <div className="badge-row" style={{ marginBottom: 12 }}>
-                  <span className="badge">Recorded {formatTimestamp(activeTrace.timestamp)}</span>
-                  {activeTrace.intent && <span className="badge">Intent: {activeTrace.intent}</span>}
-                  {activeTrace.model_tier && (
-                    <span className="badge">
-                      Model: {activeTrace.model_used ?? activeTrace.model_tier} ({activeTrace.model_tier})
-                    </span>
-                  )}
-                  <span className="badge">Latency {activeTrace.total_latency_ms.toFixed(2)} ms</span>
-                  <span className="badge">Cost ${activeTrace.llm_cost_usd.toFixed(6)}</span>
-                  <span className="badge">Retries {activeTrace.retries_used}</span>
-                  <span className="badge">Rows {activeTrace.row_count}</span>
+                  <span className="badge">{formatTimestamp(activeTrace.timestamp)}</span>
+                  <span className="badge mono">
+                    {activeTrace.total_latency_ms.toFixed(2)} ms / ${activeTrace.llm_cost_usd.toFixed(5)}
+                  </span>
+                  <span className="badge">{activeTrace.row_count} rows</span>
                   {activeTrace.cache_hit && (
-                    <span className="badge cached">
-                      {activeTrace.cache_type === "semantic"
-                        ? `Semantic cache (${activeTrace.cache_similarity?.toFixed(2) ?? "0.90"})`
-                        : `Exact cache (${activeTrace.cache_backend})`}
-                    </span>
-                  )}
-                  {Object.keys(activeTrace.masked_pii_columns).length > 0 && (
-                    <span className="badge warn">
-                      PII masked: {Object.keys(activeTrace.masked_pii_columns).join(", ")}
-                    </span>
+                    <span className="badge cached">Cached result</span>
                   )}
                 </div>
 
@@ -251,13 +218,9 @@ export function TracingHistory({
                 )}
 
                 {activeTrace.selected_tables.length > 0 && (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-                    <span style={{ fontSize: 12, color: "var(--muted)", fontWeight: 500 }}>Linked tables:</span>
-                    {activeTrace.selected_tables.map((tbl) => (
-                      <span key={tbl} className="badge mono">
-                        {tbl}
-                      </span>
-                    ))}
+                  <div style={{ fontSize: 12.5, color: "var(--text-secondary)", lineHeight: 1.5 }}>
+                    <span style={{ color: "var(--muted)", fontWeight: 500 }}>Linked tables: </span>
+                    <span className="mono">{activeTrace.selected_tables.join(", ")}</span>
                   </div>
                 )}
               </div>

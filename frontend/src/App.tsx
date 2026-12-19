@@ -276,28 +276,24 @@ export function App() {
               )}
 
               {result && result.status === "success" && (
-                <>
-                  <div className="badge-row">
-                    <span className="badge ok">SELECT-only verified</span>
-                    <span className={`badge ${result.cache_hit ? "cached" : ""}`}>
-                      {result.cache_hit
-                        ? result.cache_type === "semantic"
-                          ? `Semantic cache hit (${result.cache_similarity?.toFixed(2) ?? "0.90"})`
-                          : `Exact cache hit (${result.cache_backend})`
-                        : "Live execution"}
+                <div className="badge-row" style={{ marginBottom: 0 }}>
+                  <span className="badge ok">SELECT-only verified</span>
+                  <span className={`badge ${result.cache_hit ? "cached" : ""}`}>
+                    {result.cache_hit
+                      ? result.cache_type === "semantic"
+                        ? `Semantic cache hit (${result.cache_similarity?.toFixed(2) ?? "0.90"})`
+                        : `Exact cache hit (${result.cache_backend})`
+                      : "Live execution"}
+                  </span>
+                  <span className="badge">Tier: {result.model_tier}</span>
+                  <span className="badge">Latency {result.total_latency_ms} ms</span>
+                  <span className="badge">Cost ${result.llm_cost_usd.toFixed(5)}</span>
+                  {Object.keys(result.masked_pii_columns).length > 0 && (
+                    <span className="badge warn">
+                      PII masked: {Object.keys(result.masked_pii_columns).join(", ")}
                     </span>
-                    <span className="badge">Tier: {result.model_tier}</span>
-                    <span className="badge">Latency {result.total_latency_ms} ms</span>
-                    <span className="badge">Cost ${result.llm_cost_usd.toFixed(5)}</span>
-                    {Object.keys(result.masked_pii_columns).length > 0 && (
-                      <span className="badge warn">
-                        PII masked: {Object.keys(result.masked_pii_columns).join(", ")}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="insight-box">{result.insight}</div>
-                </>
+                  )}
+                </div>
               )}
             </section>
 
