@@ -1,4 +1,4 @@
-"""Multi-agent NL-to-SQL orchestrator with 3-retry self-correction, tiering, and caching."""
+"""Multi-agent NL-to-SQL orchestrator with 3-retry self-correction, tiering, and semantic caching."""
 
 from __future__ import annotations
 
@@ -9,6 +9,11 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from agentic_sql.agents.analyst import AnalystAgent
+from agentic_sql.agents.diagnostics import (
+    build_empty_result_feedback,
+    build_error_diagnostics,
+    detect_empty_or_null_result,
+)
 from agentic_sql.agents.models import PipelineStep, QueryResponse, TelemetrySummary
 from agentic_sql.agents.router import IntentRouterAgent
 from agentic_sql.cache.redis_cache import QueryCache
@@ -20,6 +25,7 @@ from agentic_sql.security.pii_masker import PiiMasker
 from agentic_sql.security.prompt_guard import PromptGuard
 from agentic_sql.security.sql_validator import SqlValidationError, SqlValidator
 from agentic_sql.warehouse.db import QueryExecutionError, WarehouseExecutor
+from agentic_sql.warehouse.schema_registry import SCHEMA_REGISTRY
 
 
 @dataclass
@@ -29,6 +35,8 @@ class _TelemetryStore:
     blocked: int = 0
     failed: int = 0
     cache_hits: int = 0
+    exact_cache_hits: int = 0
+    semantic_cache_hits: int = 0
     first_pass_successes: int = 0
     fast_tier_runs: int = 0
     strong_tier_runs: int = 0
@@ -46,14 +54,20 @@ class AgenticSqlPipeline:
         llm_client: LLMClient | None = None,
         cache: QueryCache | None = None,
         executor: WarehouseExecutor | None = None,
+        schema_retriever: SchemaRetriever | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.tier_router = ModelTierRouter(self.settings)
         self.llm_client = llm_client or LLMClient(self.settings, self.tier_router)
+        self.schema_retriever = schema_retriever or SchemaRetriever.from_settings(self.settings)
         self.cache = cache or QueryCache(
             self.settings.redis_url,
             schema_version=self.settings.schema_version,
             ttl_seconds=self.settings.cache_ttl_seconds,
+            embedding_provider=self.schema_retriever.embedding_provider,
+            semantic_enabled=self.settings.semantic_cache_enabled,
+            semantic_threshold=self.settings.semantic_cache_threshold,
+            max_semantic_entries=self.settings.semantic_cache_max_entries,
         )
         self.executor = executor or WarehouseExecutor(
             self.settings.duckdb_path,
@@ -67,7 +81,6 @@ class AgenticSqlPipeline:
             max_ast_depth=self.settings.max_ast_depth,
         )
         self.pii_masker = PiiMasker()
-        self.schema_retriever = SchemaRetriever()
         self.intent_router = IntentRouterAgent()
         self.analyst = AnalystAgent(self.llm_client)
         self.telemetry = _TelemetryStore()
@@ -115,21 +128,40 @@ class AgenticSqlPipeline:
             )
         _emit("prompt_guard", "ok", "Passed adversarial & injection checks", g_ms)
 
-        # 2. Redis Cache Lookup
+        # 2. Two-Tier Exact + Semantic Redis Cache Lookup
         if use_cache:
             c_start = time.perf_counter()
-            cached = self.cache.get(question)
+            lookup_res = self.cache.lookup(question)
             c_ms = (time.perf_counter() - c_start) * 1000.0
-            if cached is not None:
-                _emit("cache_lookup", "cached", f"Served from {self.cache.backend_name} cache ($0 LLM cost)", c_ms)
+            if lookup_res.payload is not None:
+                cache_label = (
+                    f"Semantic cache hit (sim={lookup_res.similarity}) via {self.cache.backend_name} ($0 LLM cost)"
+                    if lookup_res.cache_type == "semantic"
+                    else f"Exact cache hit via {self.cache.backend_name} ($0 LLM cost)"
+                )
+                _emit(
+                    "cache_lookup",
+                    "cached",
+                    cache_label,
+                    c_ms,
+                    cache_type=lookup_res.cache_type,
+                    similarity=lookup_res.similarity,
+                    matched_question=lookup_res.matched_question,
+                )
                 self.telemetry.succeeded += 1
                 self.telemetry.cache_hits += 1
+                if lookup_res.cache_type == "semantic":
+                    self.telemetry.semantic_cache_hits += 1
+                else:
+                    self.telemetry.exact_cache_hits += 1
                 self.telemetry.first_pass_successes += 1
                 total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
                 self.telemetry.latencies_ms.append(total_ms)
                 self.telemetry.costs_usd.append(0.0)
-                cached_resp = QueryResponse(**cached)
+                cached_resp = QueryResponse(**lookup_res.payload)
                 cached_resp.cache_hit = True
+                cached_resp.cache_type = lookup_res.cache_type
+                cached_resp.cache_similarity = lookup_res.similarity
                 cached_resp.cache_backend = self.cache.backend_name
                 cached_resp.llm_cost_usd = 0.0
                 cached_resp.total_latency_ms = total_ms
@@ -155,15 +187,21 @@ class AgenticSqlPipeline:
         _emit(
             "schema_rag",
             "ok",
-            f"Linked {len(selected_table_names)} tables & {len(matched_metric_names)} semantic metrics",
+            (
+                f"Linked {len(selected_table_names)} tables & {len(matched_metric_names)} semantic metrics "
+                f"({schema_ctx.embedding_model})"
+            ),
             (time.perf_counter() - rag_start) * 1000.0,
             tables=selected_table_names,
             metrics=matched_metric_names,
+            embedding_backend=schema_ctx.embedding_backend,
+            embedding_model=schema_ctx.embedding_model,
+            embedding_cache_hit=schema_ctx.embedding_cache_hit,
         )
 
         prompt_schema_text = schema_ctx.to_prompt_context()
 
-        # 5. Tiered SQL Generation -> sqlglot Guard -> DuckDB Execution + 3-Retry Self-Correction
+        # 5. Tiered SQL Generation -> sqlglot Guard -> DuckDB EXPLAIN/Exec + 3-Retry Self-Correction
         total_llm_cost = 0.0
         last_sql: str | None = None
         last_error: str | None = None
@@ -173,7 +211,8 @@ class AgenticSqlPipeline:
         final_tier = "fast"
         final_model = self.settings.fast_model
         retries_used = 0
-        max_attempts = 1 + self.settings.max_retries  # 1 initial + up to 3 retries
+        empty_retries_used = 0
+        max_attempts = 1 + self.settings.max_retries
 
         for attempt in range(1, max_attempts + 1):
             tier_sel = self.tier_router.select_tier(
@@ -219,15 +258,21 @@ class AgenticSqlPipeline:
                     (time.perf_counter() - val_start) * 1000.0,
                 )
             except SqlValidationError as exc:
-                last_error = f"[{exc.category}] {exc}"
+                last_error = build_error_diagnostics(last_sql, f"[{exc.category}] {exc}", SCHEMA_REGISTRY)
                 _emit(
                     "sql_guard",
                     "error" if attempt == max_attempts else "warn",
-                    f"Validation failed on attempt {attempt}: {last_error}",
+                    f"Validation failed on attempt {attempt}: [{exc.category}] {exc}",
                     (time.perf_counter() - val_start) * 1000.0,
                 )
-                if exc.category in {"forbidden_operation", "forbidden_function", "system_schema", "pii_obfuscation", "multi_statement", "non_select"}:
-                    # Hard security policy violation — block immediately without retrying
+                if exc.category in {
+                    "forbidden_operation",
+                    "forbidden_function",
+                    "system_schema",
+                    "pii_obfuscation",
+                    "multi_statement",
+                    "non_select",
+                }:
                     self.telemetry.blocked += 1
                     total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
                     self.telemetry.latencies_ms.append(total_ms)
@@ -251,7 +296,7 @@ class AgenticSqlPipeline:
                 retries_used = attempt
                 continue
 
-            # Execute against read-only DuckDB
+            # Execute against read-only DuckDB (EXPLAIN + execution)
             try:
                 exec_res = self.executor.execute_readonly(validated_sql)
                 _emit(
@@ -260,14 +305,33 @@ class AgenticSqlPipeline:
                     f"Executed query returning {exec_res.row_count} row(s)",
                     exec_res.execution_ms,
                 )
+
+                # Sanity check: 1-time retry on suspicious filtered 0-row / all-NULL aggregate
+                if (
+                    self.settings.enable_empty_result_retry
+                    and empty_retries_used == 0
+                    and attempt < max_attempts
+                    and detect_empty_or_null_result(validated_sql, exec_res.rows)
+                ):
+                    empty_retries_used += 1
+                    last_error = build_empty_result_feedback(validated_sql, self.executor, SCHEMA_REGISTRY)
+                    _emit(
+                        "sanity_check",
+                        "warn",
+                        f"Empty/NULL filtered result on attempt {attempt}; retrying with DISTINCT hints",
+                    )
+                    retries_used = attempt
+                    exec_res = None
+                    continue
+
                 retries_used = attempt - 1
                 break
             except QueryExecutionError as exc:
-                last_error = str(exc)
+                last_error = build_error_diagnostics(validated_sql, str(exc), SCHEMA_REGISTRY)
                 _emit(
                     "duckdb_execute",
                     "error" if attempt == max_attempts else "warn",
-                    f"DuckDB execution error on attempt {attempt}: {last_error}",
+                    f"DuckDB execution error on attempt {attempt}: {exc}",
                 )
                 retries_used = attempt
                 exec_res = None
@@ -304,17 +368,23 @@ class AgenticSqlPipeline:
         )
         _emit("pii_masker", "ok", masked_detail, (time.perf_counter() - mask_start) * 1000.0)
 
-        # 7. Data Analyst & Chart Synthesizer
+        # 7. Smart Data Analyst & Chart Synthesizer
         insight_text, chart_spec, analyst_resp = self.analyst.analyze(
             question=question,
             intent=intent_res.intent,
             sql=validated_sql,
             columns=exec_res.columns,
             rows=mask_res.rows,
-            tier="fast",
+            tier=final_tier,  # type: ignore[arg-type]
+            mode=self.settings.analyst_mode,
         )
         total_llm_cost += analyst_resp.cost_usd
-        _emit("analyst_agent", "ok", f"Synthesized insight & {chart_spec.chart_type} chart", analyst_resp.latency_ms)
+        _emit(
+            "analyst_agent",
+            "ok",
+            f"Synthesized insight ({analyst_resp.model}) & {chart_spec.chart_type} chart",
+            analyst_resp.latency_ms,
+        )
 
         total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         total_llm_cost = round(total_llm_cost, 6)
@@ -333,6 +403,8 @@ class AgenticSqlPipeline:
             matched_metrics=matched_metric_names,
             masked_pii_columns=dict(mask_res.masked_columns),
             cache_hit=False,
+            cache_type="none",
+            cache_similarity=None,
             cache_backend=self.cache.backend_name,
             model_tier=final_tier,
             model_used=final_model,
@@ -342,7 +414,6 @@ class AgenticSqlPipeline:
             steps=steps,
         )
 
-        # Write cache & update telemetry
         if use_cache:
             self.cache.set(question, response.model_dump())
 
@@ -372,6 +443,8 @@ class AgenticSqlPipeline:
             blocked=t.blocked,
             failed=t.failed,
             cache_hits=t.cache_hits,
+            exact_cache_hits=t.exact_cache_hits,
+            semantic_cache_hits=t.semantic_cache_hits,
             cache_hit_rate_pct=round(100.0 * t.cache_hits / max(1, t.total_queries), 1),
             cache_backend=self.cache.backend_name,
             first_pass_success_rate_pct=round(100.0 * t.first_pass_successes / max(1, executed), 1),

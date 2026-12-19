@@ -1,52 +1,25 @@
-"""Hybrid lexical + dense-vector Schema RAG over 80 warehouse tables."""
+"""Hybrid lexical + neural dense-vector Schema RAG over 80 warehouse tables."""
 
 from __future__ import annotations
 
 import hashlib
 import math
-import re
 from collections import Counter
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
+from agentic_sql.config import Settings
+from agentic_sql.rag.embeddings import (
+    EmbeddingProvider,
+    HashEmbeddingProvider,
+    build_embedding_provider,
+    tokenize,
+)
 from agentic_sql.rag.join_graph import JoinEdge, JoinGraph
 from agentic_sql.semantic.layer import SemanticLayer, SemanticMetric
 from agentic_sql.warehouse.schema_registry import SCHEMA_REGISTRY, TableDef
-
-_VECTOR_DIM = 256
-
-
-def _tokenize(text: str) -> list[str]:
-    raw = re.findall(r"[a-z0-9_]+", text.lower())
-    tokens: list[str] = []
-    for tok in raw:
-        tokens.append(tok)
-        if "_" in tok:
-            tokens.extend(part for part in tok.split("_") if len(part) > 1)
-    return tokens
-
-
-def _hash_embed(text: str, dim: int = _VECTOR_DIM) -> np.ndarray:
-    """Deterministic local dense embedding via signed word + char-3gram hashing."""
-    vec = np.zeros(dim, dtype=np.float32)
-    tokens = _tokenize(text)
-    for tok in tokens:
-        h = hashlib.blake2b(tok.encode("utf-8"), digest_size=8).digest()
-        idx = int.from_bytes(h[:4], "little") % dim
-        sign = 1.0 if (h[4] & 1) == 0 else -1.0
-        vec[idx] += sign * 1.5
-        if len(tok) >= 3:
-            for i in range(len(tok) - 2):
-                gram = tok[i : i + 3]
-                hg = hashlib.blake2b(gram.encode("utf-8"), digest_size=8).digest()
-                gidx = int.from_bytes(hg[:4], "little") % dim
-                gsign = 1.0 if (hg[4] & 1) == 0 else -1.0
-                vec[gidx] += gsign * 0.4
-    norm = float(np.linalg.norm(vec))
-    if norm > 0:
-        vec /= norm
-    return vec
 
 
 @dataclass
@@ -57,49 +30,130 @@ class RetrievedSchemaContext:
     join_edges: list[JoinEdge]
     matched_metrics: list[SemanticMetric]
     scores: dict[str, float]
+    embedding_backend: str = "hash"
+    embedding_model: str = "hash:blake2b-256"
+    embedding_cache_hit: bool = False
 
     def to_prompt_context(self) -> str:
         sections: list[str] = []
         if self.matched_metrics:
-            sections.append("### Canonical Semantic Metrics\n" + "\n".join(m.to_prompt_block() for m in self.matched_metrics))
+            sections.append(
+                "### Canonical Semantic Metrics\n"
+                + "\n".join(m.to_prompt_block() for m in self.matched_metrics)
+            )
         sections.append("### Relevant Warehouse Tables\n" + "\n\n".join(t.to_ddl() for t in self.tables))
         if self.join_edges:
-            sections.append("### Verified Foreign-Key Join Paths\n" + "\n".join(f"- {e.as_sql_hint()}" for e in self.join_edges))
+            sections.append(
+                "### Verified Foreign-Key Join Paths\n"
+                + "\n".join(f"- {e.as_sql_hint()}" for e in self.join_edges)
+            )
         return "\n\n".join(sections)
 
 
 class SchemaRetriever:
-    """Hybrid BM25 + Vector Cosine + RRF + FK-graph Schema RAG."""
+    """Hybrid BM25 + Neural Cosine + RRF + FK-graph Schema RAG with disk vector cache."""
 
     def __init__(
         self,
         registry: dict[str, TableDef] = SCHEMA_REGISTRY,
         semantic_layer: SemanticLayer | None = None,
+        *,
+        embedding_provider: EmbeddingProvider | None = None,
+        cache_path: Path | str | None = None,
+        schema_version: str = "v1",
     ) -> None:
         self.registry = registry
         self.semantic_layer = semantic_layer or SemanticLayer()
         self.join_graph = JoinGraph(registry)
+        self.embedding_provider: EmbeddingProvider = embedding_provider or HashEmbeddingProvider()
+        self.cache_path = Path(cache_path) if cache_path else None
+        self.schema_version = schema_version
 
+        self._table_names: list[str] = sorted(self.registry.keys())
+        self._table_texts: list[str] = []
         self._docs: dict[str, list[str]] = {}
-        self._vectors: dict[str, np.ndarray] = {}
         self._df: Counter[str] = Counter()
 
-        for name, tbl in self.registry.items():
+        for name in self._table_names:
+            tbl = self.registry[name]
             doc_text = self._build_table_document(tbl)
-            tokens = _tokenize(doc_text)
+            self._table_texts.append(doc_text)
+            tokens = tokenize(doc_text)
             self._docs[name] = tokens
-            self._vectors[name] = _hash_embed(doc_text)
             for tok in set(tokens):
                 self._df[tok] += 1
 
         self._num_docs = len(self._docs)
         self._avg_dl = sum(len(t) for t in self._docs.values()) / max(1, self._num_docs)
+        self._schema_digest = self._compute_schema_digest()
+        self.embedding_cache_hit = False
+        self._vector_matrix: np.ndarray = self._load_or_build_vectors()
+
+    @classmethod
+    def from_settings(
+        cls,
+        settings: Settings,
+        *,
+        registry: dict[str, TableDef] = SCHEMA_REGISTRY,
+        semantic_layer: SemanticLayer | None = None,
+    ) -> SchemaRetriever:
+        provider = build_embedding_provider(settings)
+        return cls(
+            registry=registry,
+            semantic_layer=semantic_layer,
+            embedding_provider=provider,
+            cache_path=settings.embedding_cache_path,
+            schema_version=settings.schema_version,
+        )
 
     @staticmethod
     def _build_table_document(tbl: TableDef) -> str:
         col_str = " ".join(f"{c.name} {c.description}" for c in tbl.columns)
         tag_str = " ".join(tbl.tags)
         return f"{tbl.name} {tbl.name} {tbl.domain} {tbl.description} {tag_str} {col_str}"
+
+    def _compute_schema_digest(self) -> str:
+        h = hashlib.sha256()
+        h.update(self.schema_version.encode())
+        for name, text in zip(self._table_names, self._table_texts):
+            h.update(f"\n{name}:{text}".encode())
+        return h.hexdigest()[:24]
+
+    def _load_or_build_vectors(self, *, force_rebuild: bool = False) -> np.ndarray:
+        if not force_rebuild and self.cache_path and self.cache_path.exists():
+            try:
+                with np.load(self.cache_path, allow_pickle=False) as data:
+                    cached_digest = str(data["schema_digest"].item())
+                    cached_model = str(data["model_id"].item())
+                    cached_tables = data["table_names"].tolist()
+                    if (
+                        cached_digest == self._schema_digest
+                        and cached_model == self.embedding_provider.model_id
+                        and cached_tables == self._table_names
+                    ):
+                        self.embedding_cache_hit = True
+                        return np.asarray(data["vectors"], dtype=np.float32)
+            except (OSError, KeyError, ValueError):
+                pass
+
+        self.embedding_cache_hit = False
+        mat = self.embedding_provider.embed_documents(self._table_texts)
+        if self.cache_path is not None:
+            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+            np.savez(
+                self.cache_path,
+                schema_digest=np.array(self._schema_digest),
+                model_id=np.array(self.embedding_provider.model_id),
+                backend_name=np.array(self.embedding_provider.backend_name),
+                table_names=np.array(self._table_names),
+                vectors=mat,
+            )
+        return mat
+
+    def rebuild_index(self) -> tuple[int, int]:
+        """Force-rebuild and persist table embeddings to disk, returning (rows, dims)."""
+        self._vector_matrix = self._load_or_build_vectors(force_rebuild=True)
+        return int(self._vector_matrix.shape[0]), int(self._vector_matrix.shape[1])
 
     def _bm25_scores(self, query_tokens: list[str]) -> dict[str, float]:
         k1 = 1.5
@@ -128,13 +182,18 @@ class SchemaRetriever:
             augmented_query += " " + " ".join(m.tables) + " " + m.description
             metric_boost_tables.update(m.tables)
 
-        q_tokens = _tokenize(augmented_query)
-        q_vec = _hash_embed(augmented_query)
+        q_tokens = tokenize(augmented_query)
+        q_vec = self.embedding_provider.embed_query(augmented_query)
+
+        # If provider fell back to hash after loading cached neural vectors (or dims changed), align table matrix
+        if self._vector_matrix.shape[1] != q_vec.shape[0]:
+            self._vector_matrix = self._load_or_build_vectors(force_rebuild=True)
 
         bm25 = self._bm25_scores(q_tokens)
+        sims = self._vector_matrix @ q_vec
         vec_scores = {
-            name: float(np.dot(q_vec, vec))
-            for name, vec in self._vectors.items()
+            name: float(sims[idx])
+            for idx, name in enumerate(self._table_names)
         }
 
         bm25_ranked = [name for name, _ in sorted(bm25.items(), key=lambda x: x[1], reverse=True)]
@@ -163,4 +222,7 @@ class SchemaRetriever:
             join_edges=join_edges,
             matched_metrics=matched_metrics,
             scores={n: round(combined[n], 4) for n in expanded_names},
+            embedding_backend=self.embedding_provider.backend_name,
+            embedding_model=self.embedding_provider.model_id,
+            embedding_cache_hit=self.embedding_cache_hit,
         )

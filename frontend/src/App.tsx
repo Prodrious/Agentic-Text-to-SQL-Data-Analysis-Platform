@@ -148,7 +148,11 @@ export function App() {
                   <div className="badge-row">
                     <span className="badge ok">SELECT-Only Verified</span>
                     <span className={`badge ${result.cache_hit ? "cached" : "ok"}`}>
-                      {result.cache_hit ? `Cache Hit (${result.cache_backend})` : "Live Execution"}
+                      {result.cache_hit
+                        ? result.cache_type === "semantic"
+                          ? `Semantic Cache Hit (${result.cache_similarity?.toFixed(2) ?? "0.90"})`
+                          : `Exact Cache Hit (${result.cache_backend})`
+                        : "Live Execution"}
                     </span>
                     <span className="badge">Tier: {result.model_tier}</span>
                     <span className="badge">Retries: {result.retries_used}</span>

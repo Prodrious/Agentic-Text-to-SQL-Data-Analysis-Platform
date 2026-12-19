@@ -20,7 +20,12 @@ class Settings(BaseSettings):
     llm_provider: str = Field(default="mock", description="'mock', 'groq', or 'litellm'")
     fast_model: str = Field(default="gpt-4o-mini")
     strong_model: str = Field(default="gpt-4o")
-    embedding_model: str | None = Field(default=None)
+    embedding_provider: str = Field(
+        default="auto",
+        description="'auto', 'fastembed', 'litellm', or 'hash'",
+    )
+    embedding_model: str = Field(default="BAAI/bge-small-en-v1.5")
+    embedding_cache_path: Path = Field(default=Path("data/schema_embeddings.npz"))
     llm_temperature: float = Field(default=0.0)
 
     # Provider API keys (loaded from .env or environment)
@@ -42,6 +47,13 @@ class Settings(BaseSettings):
     max_ast_depth: int = Field(default=25)
     query_timeout_seconds: float = Field(default=10.0)
     rag_top_k_tables: int = Field(default=8)
+
+    # Latency, Cost & Self-Correction Controls
+    semantic_cache_enabled: bool = Field(default=True)
+    semantic_cache_threshold: float = Field(default=0.90, ge=0.5, le=1.0)
+    semantic_cache_max_entries: int = Field(default=500, ge=10)
+    analyst_mode: str = Field(default="auto", description="'auto', 'llm', or 'deterministic'")
+    enable_empty_result_retry: bool = Field(default=True)
 
     # Estimated token pricing (USD per 1M tokens)
     fast_input_cost_per_1m: float = Field(default=0.15)

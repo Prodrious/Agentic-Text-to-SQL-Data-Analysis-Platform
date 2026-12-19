@@ -84,6 +84,26 @@ class LLMClient:
             return self._call_litellm(system_prompt, user_prompt, tier, model_name, strip_fences=False)
         return self._mock_summary(question, columns, rows, tier, model_name, user_prompt)
 
+    def summarize_deterministic(
+        self,
+        *,
+        question: str,
+        columns: list[str],
+        rows: list[dict],
+        tier: ModelTier = "fast",
+    ) -> LLMResponse:
+        """Zero-cost, sub-millisecond deterministic result summary without an LLM call."""
+        resp = self._mock_summary(question, columns, rows, tier, "deterministic", "")
+        return LLMResponse(
+            text=resp.text,
+            model="deterministic",
+            tier=tier,
+            input_tokens=0,
+            output_tokens=0,
+            cost_usd=0.0,
+            latency_ms=resp.latency_ms,
+        )
+
     def _resolve_api_key(self, model_name: str) -> str | None:
         low = model_name.lower()
         if low.startswith("groq/"):

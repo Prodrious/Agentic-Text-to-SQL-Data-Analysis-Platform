@@ -42,6 +42,8 @@ class QueryResponse(BaseModel):
     matched_metrics: list[str] = Field(default_factory=list)
     masked_pii_columns: dict[str, str] = Field(default_factory=dict)
     cache_hit: bool = False
+    cache_type: Literal["none", "exact", "semantic"] = "none"
+    cache_similarity: float | None = None
     cache_backend: str = "fakeredis"
     model_tier: str | None = None
     model_used: str | None = None
@@ -60,6 +62,8 @@ class TelemetrySummary(BaseModel):
     blocked: int
     failed: int
     cache_hits: int
+    exact_cache_hits: int = 0
+    semantic_cache_hits: int = 0
     cache_hit_rate_pct: float
     cache_backend: str
     first_pass_success_rate_pct: float

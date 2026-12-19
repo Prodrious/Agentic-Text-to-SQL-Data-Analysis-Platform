@@ -8,6 +8,7 @@ build/
 .ruff_cache/
 data/*.duckdb
 data/*.duckdb.wal
+data/*.npz
 frontend/node_modules/
 frontend/dist/
 .env

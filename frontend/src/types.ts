@@ -27,6 +27,8 @@ export interface QueryResponse {
   matched_metrics: string[];
   masked_pii_columns: Record<string, string>;
   cache_hit: boolean;
+  cache_type?: "none" | "exact" | "semantic";
+  cache_similarity?: number | null;
   cache_backend: string;
   model_tier?: string | null;
   model_used?: string | null;
@@ -43,6 +45,8 @@ export interface TelemetrySummary {
   blocked: number;
   failed: number;
   cache_hits: number;
+  exact_cache_hits?: number;
+  semantic_cache_hits?: number;
   cache_hit_rate_pct: number;
   cache_backend: string;
   first_pass_success_rate_pct: number;

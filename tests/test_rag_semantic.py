@@ -17,6 +17,10 @@ def test_semantic_layer_matches_canonical_metrics() -> None:
     sla_hits = layer.match_metrics("Show support ticket SLA breach rate and CSAT")
     assert any(m.name == "sla_breach_rate" for m in sla_hits)
 
+    # Stopwords like "and" must not falsely trigger unrelated metrics like net_revenue
+    hr_hits = layer.match_metrics("employee compensation and attrition")
+    assert "net_revenue" not in {m.name for m in hr_hits}
+
 
 def test_fk_join_graph_finds_bridge_tables() -> None:
     graph = JoinGraph()

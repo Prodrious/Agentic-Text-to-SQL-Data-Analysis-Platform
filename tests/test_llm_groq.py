@@ -10,14 +10,18 @@ from agentic_sql.config import Settings
 from agentic_sql.llm.client import LLMClient
 
 
-def test_groq_settings_defaults_and_prefixing() -> None:
-    cfg = Settings(llm_provider="groq", groq_api_key="gsk_test_123")
+def test_groq_settings_defaults_and_prefixing(monkeypatch) -> None:
+    for var in ("FAST_MODEL", "STRONG_MODEL", "LLM_PROVIDER", "GROQ_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+
+    cfg = Settings(_env_file=None, llm_provider="groq", groq_api_key="gsk_test_123")
     assert cfg.fast_model == "groq/llama-3.1-8b-instant"
     assert cfg.strong_model == "groq/llama-3.3-70b-versatile"
     assert cfg.fast_input_cost_per_1m == 0.05
     assert cfg.strong_output_cost_per_1m == 0.79
 
     custom = Settings(
+        _env_file=None,
         llm_provider="groq",
         fast_model="llama-3.1-8b-instant",
         strong_model="qwen/qwen3-32b",
@@ -27,6 +31,9 @@ def test_groq_settings_defaults_and_prefixing() -> None:
 
 
 def test_groq_client_calls_litellm_with_api_key_and_strips_fences(monkeypatch) -> None:
+    for var in ("FAST_MODEL", "STRONG_MODEL", "LLM_PROVIDER", "GROQ_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+
     captured: dict[str, object] = {}
 
     def _fake_completion(**kwargs):
@@ -42,7 +49,7 @@ def test_groq_client_calls_litellm_with_api_key_and_strips_fences(monkeypatch) -
 
     monkeypatch.setattr(litellm, "completion", _fake_completion)
 
-    cfg = Settings(llm_provider="groq", groq_api_key="gsk_unit_test_key")
+    cfg = Settings(_env_file=None, llm_provider="groq", groq_api_key="gsk_unit_test_key")
     client = LLMClient(cfg)
     resp = client.generate_sql(
         question="Count orders",

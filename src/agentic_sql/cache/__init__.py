@@ -1,5 +1,5 @@
-"""Redis-backed query & result caching with automatic fakeredis fallback."""
+"""Redis-backed exact & semantic query caching with automatic fakeredis fallback."""
 
-from agentic_sql.cache.redis_cache import QueryCache
+from agentic_sql.cache.redis_cache import CacheLookupResult, QueryCache
 
-__all__ = ["QueryCache"]
+__all__ = ["CacheLookupResult", "QueryCache"]

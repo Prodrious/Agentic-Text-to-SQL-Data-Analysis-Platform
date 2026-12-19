@@ -10,6 +10,7 @@ from rich.table import Table
 
 from agentic_sql.agents.pipeline import AgenticSqlPipeline
 from agentic_sql.config import get_settings
+from agentic_sql.rag.schema_retriever import SchemaRetriever
 from agentic_sql.warehouse.seed import seed_database
 
 app = typer.Typer(name="agentic-sql", help="Agentic Text-to-SQL and Data Analysis Platform CLI.")
@@ -22,6 +23,25 @@ def init_db(force: bool = typer.Option(False, "--force", help="Recreate and rese
     settings = get_settings()
     path = seed_database(settings.duckdb_path, force=force)
     console.print(f"[green]Initialized 80-table DuckDB warehouse at:[/green] {path.resolve()}")
+
+
+@app.command("index-schema")
+def index_schema(force: bool = typer.Option(False, "--force", help="Force rebuild of table embedding cache.")) -> None:
+    """Pre-compute and cache neural embeddings for all 80 warehouse tables."""
+    settings = get_settings()
+    retriever = SchemaRetriever.from_settings(settings)
+    if force:
+        rows, dims = retriever.rebuild_index()
+        cache_state = "rebuilt"
+    else:
+        rows, dims = retriever._vector_matrix.shape
+        cache_state = "loaded from cache" if retriever.embedding_cache_hit else "computed and cached"
+    console.print(
+        f"[green]Schema index {cache_state}:[/green] {rows} tables x {dims} dims "
+        f"| backend={retriever.embedding_provider.backend_name} "
+        f"| model={retriever.embedding_provider.model_id} "
+        f"| path={settings.embedding_cache_path}"
+    )
 
 
 @app.command("ask")

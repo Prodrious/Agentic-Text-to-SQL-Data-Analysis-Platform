@@ -156,6 +156,13 @@ SEMANTIC_METRICS: tuple[SemanticMetric, ...] = (
 )
 
 
+_STOPWORDS: frozenset[str] = frozenset({
+    "the", "and", "or", "of", "to", "in", "by", "for", "with", "on", "a", "an",
+    "is", "are", "was", "were", "what", "how", "show", "get", "list", "total",
+    "per", "from", "over", "across", "average", "sum", "count", "that", "this",
+})
+
+
 class SemanticLayer:
     """Matches natural-language questions against canonical business metrics."""
 
@@ -164,20 +171,21 @@ class SemanticLayer:
 
     def match_metrics(self, query: str, top_k: int = 4) -> list[SemanticMetric]:
         q_lower = query.lower()
-        q_tokens = set(re.findall(r"[a-z0-9_]+", q_lower))
+        q_tokens = set(re.findall(r"[a-z0-9_]+", q_lower)) - _STOPWORDS
         scored: list[tuple[float, SemanticMetric]] = []
 
         for metric in self.metrics:
             score = 0.0
             for syn in metric.synonyms:
-                if syn in q_lower:
+                if re.search(rf"\b{re.escape(syn)}\b", q_lower):
                     score += 3.0 + len(syn.split()) * 0.5
-            desc_tokens = set(re.findall(r"[a-z0-9_]+", metric.description.lower()))
+            desc_tokens = set(re.findall(r"[a-z0-9_]+", metric.description.lower())) - _STOPWORDS
             overlap = len(q_tokens & desc_tokens)
-            score += overlap * 0.6
+            if overlap >= 2:
+                score += overlap * 0.6
             if metric.name in q_tokens:
                 score += 2.5
-            if score > 0:
+            if score >= 1.2:
                 scored.append((score, metric))
 
         scored.sort(key=lambda item: item[0], reverse=True)

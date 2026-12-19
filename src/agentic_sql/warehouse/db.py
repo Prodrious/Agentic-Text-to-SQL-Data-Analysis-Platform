@@ -10,6 +10,7 @@ from typing import Any
 
 import duckdb
 
+from agentic_sql.warehouse.schema_registry import SCHEMA_REGISTRY
 from agentic_sql.warehouse.seed import ensure_warehouse
 
 
@@ -55,6 +56,7 @@ class WarehouseExecutor:
         try:
             conn.execute("SET threads TO 2;")
             conn.execute("SET memory_limit = '512MB';")
+            conn.execute(f"EXPLAIN {sql}")
             cursor = conn.execute(sql)
             description = cursor.description or []
             columns = [col[0] for col in description]
@@ -78,6 +80,27 @@ class WarehouseExecutor:
             raise QueryExecutionError(str(exc)) from exc
         finally:
             timer.cancel()
+            conn.close()
+
+    def fetch_distinct_samples(self, table_name: str, column_name: str, limit: int = 12) -> list[str]:
+        """Return distinct non-NULL sample values for a non-PII allowlisted column."""
+        tbl = SCHEMA_REGISTRY.get(table_name.lower())
+        if tbl is None:
+            return []
+        col_def = next((c for c in tbl.columns if c.name.lower() == column_name.lower()), None)
+        if col_def is None or col_def.pii_type is not None:
+            return []
+
+        conn = duckdb.connect(str(self.db_path), read_only=True)
+        try:
+            rows = conn.execute(
+                f'SELECT DISTINCT "{col_def.name}" FROM "{tbl.name}" '
+                f'WHERE "{col_def.name}" IS NOT NULL LIMIT {int(limit)}'
+            ).fetchall()
+            return [str(r[0]) for r in rows]
+        except duckdb.Error:
+            return []
+        finally:
             conn.close()
 
 

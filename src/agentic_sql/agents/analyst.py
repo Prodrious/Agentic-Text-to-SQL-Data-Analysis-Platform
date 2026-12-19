@@ -62,8 +62,23 @@ class AnalystAgent:
         columns: list[str],
         rows: list[dict[str, Any]],
         tier: ModelTier = "fast",
+        mode: str = "auto",
     ) -> tuple[str, ChartSpec, LLMResponse]:
         chart = self.recommend_chart(question, intent, columns, rows)
+        resolved_mode = mode.lower().strip()
+        use_deterministic = (
+            resolved_mode == "deterministic"
+            or (resolved_mode == "auto" and tier == "fast")
+        )
+        if use_deterministic:
+            resp = self.llm_client.summarize_deterministic(
+                question=question,
+                columns=columns,
+                rows=rows,
+                tier=tier,
+            )
+            return resp.text, chart, resp
+
         llm_resp = self.llm_client.summarize_results(
             question=question,
             sql=sql,

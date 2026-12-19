@@ -20,9 +20,12 @@ def seeded_db_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture
-def test_settings(seeded_db_path: Path) -> Settings:
+def test_settings(seeded_db_path: Path, tmp_path: Path) -> Settings:
     return Settings(
+        _env_file=None,
         llm_provider="mock",
+        embedding_provider="hash",
+        embedding_cache_path=tmp_path / "schema_embeddings.npz",
         duckdb_path=seeded_db_path,
         redis_url="",
         max_query_rows=1000,

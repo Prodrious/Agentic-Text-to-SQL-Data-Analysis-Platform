@@ -55,6 +55,9 @@ def create_app(
             "llm_provider": cfg.llm_provider,
             "fast_model": cfg.fast_model,
             "strong_model": cfg.strong_model,
+            "embedding_backend": pipe.schema_retriever.embedding_provider.backend_name,
+            "embedding_model": pipe.schema_retriever.embedding_provider.model_id,
+            "embedding_cache_hit": pipe.schema_retriever.embedding_cache_hit,
             "cache_backend": pipe.cache.backend_name,
         }
 
